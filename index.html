@@ -462,6 +462,8 @@ function nextBill(c,base=today()){
 }
 function firstBill(c,date){return c.billNext?billDate(c,shiftYm(date.slice(0,7),1)):nextBill(c,date)}
 function billRows(c,p){
+  /* 낼 예정 상태에서 결제 없이 취소한 건은 청구에서 제외 */
+  if(p.status==='취소'&&p.unpaid)return [];
   if(p.method!=='카드'||p.cardId!==c.id||!/^\d{4}-\d{2}-\d{2}$/.test(p.date||''))return [];
   const amt=Math.max(0,Math.round(Number(p.amount)||0)),n=Math.max(1,Math.min(120,Math.trunc(Number(p.installments)||1)));
   const first=firstBill(c,p.date),ym=first.slice(0,7),rows=[];
@@ -494,10 +496,10 @@ function vCards(){
       <span>정기 결제일 매월 ${esc(c.dueDay)}일<br>다음 정기일 ${md(nb)} (${dd===0?'오늘':'D-'+dd})<br>사용분 ${c.billNext?'익월':'당월 우선'} 청구</span></div>
       <div style="margin-top:14px;font-size:14px">이번 달 출금 예상 ${won(billTotal(rows,m,false))}<br>다음 달 출금 예상 ${won(billTotal(rows,next,false))}</div></button>`;
   });
-  h+=`<button class="ghost" data-act="newCard">+ 카드 등록</button><div class="sec">월별 청구 상세</div><div class="mnav"><button data-act="billPrev">‹</button><b>${ymLabel(selected)}</b><button data-act="billNextMonth">›</button></div>`;
+  h+=`<button class="ghost" data-act="newCard">+ 카드 등록</button><div class="sec">월별 청구 상세</div><div class="mnav"><button data-act="billPrev" aria-label="이전 달">‹</button><b>${ymLabel(selected)}</b><button data-act="billNextMonth" aria-label="다음 달">›</button></div>`;
   const detail=all.filter(r=>r.date.startsWith(selected)).sort((a,b)=>a.date.localeCompare(b.date));
   h+=`<div class="box"><div class="total"><span>확정 거래 기준 예상액</span><b>${won(billTotal(all,selected,false))}</b></div><div class="total"><span>예정 거래 추가분</span><b>${won(billTotal(all,selected,true))}</b></div>${detail.length?detail.map(r=>`<div class="pay"><div class="pd"><b>${Number(r.date.slice(-2))}</b><small>일</small></div><button class="pm" data-act="editPay" data-id="${esc(r.p.id)}"><div class="t">${esc(r.p.academy)} ${esc(r.p.category)}</div><div class="s">${esc(cardLabel(r.p.cardId))} · ${r.label} · ${r.planned?'예정 거래':'확정/환불'}</div></button><div class="pa"><b>${won(r.amount)}</b></div></div>`).join(''):'<div class="empty">청구 내역이 없어요.</div>'}</div>`;
-  h+=`<p class="empty" style="font-size:13.5px;padding:16px 8px">등록된 학원비 거래만 집계해요. 당월 청구는 정기일이 지난 거래를 다음 달로 넘겨요. 익월 청구는 사용월 다음 달부터 계산해요. 할부는 원금만 균등 분할하고, 환불은 남은 할부부터 차감해요. 카드사 이용기간·수수료·휴일·환불 처리에 따라 실제 청구액과 다를 수 있으며 출금 완료 여부는 확인하지 않아요.</p>`;
+  h+=`<p class="empty" style="font-size:13.5px;padding:16px 8px">등록된 학원비 거래만 집계해요. 당월 청구는 정기일이 지난 거래를 다음 달로 넘겨요. 익월 청구는 사용월 다음 달부터 계산해요. 할부는 원금만 균등 분할하고, 환불은 남은 할부부터 차감해요. 결제하지 않고 취소한 예정 거래는 집계하지 않아요. 카드사 이용기간·수수료·휴일·환불 처리에 따라 실제 청구액과 다를 수 있으며 출금 완료 여부는 확인하지 않아요.</p>`;
   return h;
 }
 
@@ -698,12 +700,15 @@ const A={
     if(!academy){toast('학원 이름을 넣어 주세요');return}
     const amount=Number($('f_amt').value);if(!Number.isSafeInteger(amount)||amount<=0){toast('금액을 양의 정수로 넣어 주세요');return}
     const method=segVal('method'),status=segVal('status');
+    /* 낼 예정이던 결제를 취소하면 '결제 없이 취소'로 표시해 카드 청구에서 뺌 */
+    const prev=editId?db.payments.find(x=>x.id===editId):null;
+    const unpaid=status==='취소'&&!!prev&&(prev.status==='예정'||(prev.status==='취소'&&!!prev.unpaid));
     if(method==='카드'&&!$('f_card').value){toast('카드 탭에서 카드를 먼저 등록해 주세요');return}
     if(status==='취소'&&!$('f_cd').value){toast('취소일을 넣어 주세요');return}
     if(status==='취소'&&($('f_cd').value<($('f_date').value||today())||Number($('f_ref').value)<0||Number($('f_ref').value)>amount)){toast('취소일과 환불액을 확인해 주세요');return}
     const data={date:$('f_date').value||today(),academyId:ac?.id||'',academy,subject:ac?.subject||'',teacher:ac?.teacher||'',
       category:segVal('cat')||'기타',amount,method,cardId:method==='카드'?$('f_card').value:'',installments:method==='카드'?+$('f_inst').value:1,
-      status,cancelDate:status==='취소'?$('f_cd').value:'',refund:status==='취소'?Number($('f_ref').value)||0:0,note:$('f_note').value.trim()};
+      status,unpaid,cancelDate:status==='취소'?$('f_cd').value:'',refund:status==='취소'?Number($('f_ref').value)||0:0,note:$('f_note').value.trim()};
     if(editId){const i=db.payments.findIndex(x=>x.id===editId);db.payments[i]={...db.payments[i],...data}}
     else db.payments.push({id:uid(),...data});
     commit('저장했어요');

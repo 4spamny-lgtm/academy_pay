@@ -240,15 +240,25 @@ const sampleData={
   {id:'sample-pay-7',date:'2026-12-02',academyId:'sample-ac-4',academy:'생각나무 과학학원',subject:'과학',teacher:'최도윤',category:'수강료',amount:180000,method:'카드',cardId:'sample-card-3',installments:1,status:'예정',cancelDate:'',refund:0,note:'12월 신규 등록 예정'}
  ]
 };
+/* 이전 HTML(dueTiming) 및 TXT(billNext) 백업 모두 지원. 충돌 시 TXT 값을 우선. */
+function normalizeCards(data){
+  data.cards=data.cards.filter(c=>c&&typeof c==='object'&&!Array.isArray(c));
+  data.cards.forEach(c=>{
+    const next=typeof c.billNext==='boolean'?c.billNext:c.dueTiming==='next';
+    c.billNext=next;c.dueTiming=next?'next':'monthly';
+    c.dueDay=Math.max(1,Math.min(31,Math.trunc(Number(c.dueDay)||1)));
+  });
+}
 let db;
 (function init(){
   const raw=readLS(KEY);
   if(raw===null){db=JSON.parse(JSON.stringify(sampleData));writeLS(KEY,JSON.stringify(db));}
   else{try{db=JSON.parse(raw)||{}}catch(e){db={}}}
   for(const k of ['academies','payments','cards']) if(!Array.isArray(db[k])) db[k]=[];
+  normalizeCards(db);
   db.academies.forEach(a=>{if(a.startDate===undefined)a.startDate='';if(a.endDate===undefined)a.endDate='';});
 })();
-function save(){if(!writeLS(KEY,JSON.stringify(db)))toast('이 화면에서는 저장되지 않아요');render()}
+function save(){normalizeCards(db);if(!writeLS(KEY,JSON.stringify(db)))toast('이 화면에서는 저장되지 않아요');render()}
 
 /* ===== 도구 ===== */
 const DAYS=['월','화','수','목','금','토','일'];
@@ -444,11 +454,14 @@ function vPay(){
 }
 
 /* ===== 카드 ===== */
-function nextBill(c){
-  const t=new Date(),day=+c.dueDay||1;
-  let y=t.getFullYear(),m=t.getMonth()+1;
-  if(t.getDate()>day){m++;if(m>12){m=1;y++}}
-  const ym=y+'-'+pad(m);return ym+'-'+pad(Math.min(day,lastDay(ym)));
+/* billNext(익월)가 켜진 카드는 이번 달에 쓴 돈이 다음 달 결제일에 나감 */
+function nextBill(c,base=today()){
+  const day=Math.max(1,Math.min(31,Math.trunc(Number(c.dueDay)||1)));
+  let ym=base.slice(0,7);
+  const dateOf=m=>m+'-'+pad(Math.min(day,lastDay(m)));
+  if((typeof c.billNext==='boolean'?c.billNext:c.dueTiming==='next')) return dateOf(shiftYm(ym,1));
+  if(base>dateOf(ym)) ym=shiftYm(ym,1);
+  return dateOf(ym);
 }
 function vCards(){
   const m=month();
@@ -461,10 +474,10 @@ function vCards(){
     h+=`<button class="cardv" style="--c:${c.color||CARD_COLORS[i%CARD_COLORS.length]}" data-act="editCard" data-id="${c.id}">
       <div class="co">${esc(c.company)}</div><div class="n">${esc(c.name)}</div>
       <div class="v"><div><small>이번 달 사용</small><b>${won(sumAmt(P))}</b></div>
-      <span>대금 결제일 매월 ${esc(c.dueDay)}일<br>다음 ${md(nb)} (${dd===0?'오늘':'D-'+dd})${inst?'<br>할부 '+inst+'건':''}</span></div></button>`;
+      <span>대금 결제일 ${c.billNext?'익월':'매월'} ${esc(c.dueDay)}일<br>${c.billNext?'이번 달 사용분 예상':'다음'} ${md(nb)} (${dd===0?'오늘':'D-'+dd})${inst?'<br>할부 '+inst+'건':''}</span></div></button>`;
   });
   h+=`<button class="ghost" data-act="newCard">+ 카드 등록</button>`;
-  h+=`<p class="empty" style="font-size:13.5px;padding:16px 8px">실제 청구 금액은 카드사 이용기간에 따라 달라질 수 있어요.</p>`;
+  h+=`<p class="empty" style="font-size:13.5px;padding:16px 8px">익월 결제는 이번 달 사용분 기준 예상일이에요. 실제 출금일과 청구 금액은 카드사 이용기간 및 휴일에 따라 달라질 수 있어요.</p>`;
   return h;
 }
 
@@ -584,19 +597,28 @@ function payVis(){
   if($('cardBox')) $('cardBox').style.display=segVal('method')==='카드'?'':'none';
   if($('cancelBox')) $('cancelBox').style.display=segVal('status')==='취소'?'':'none';
 }
+/* 카드 결제일 목록의 글자를 '매월 N일' / '익월 N일'로 맞춤 */
+function dueLabels(){
+  const s=$('f_due');if(!s)return;
+  const w=segVal('bill')==='1'?'익월':'매월';
+  [...s.options].forEach(o=>o.textContent=w+' '+o.value+'일');
+}
 function sheetCard(id){
   editId=id;
-  const c=db.cards.find(x=>x.id===id)||{company:'',name:'',dueDay:15,note:''};
-  let o='';for(let i=1;i<=31;i++)o+=`<option value="${i}" ${+c.dueDay===i?'selected':''}>매월 ${i}일</option>`;
+  const c=db.cards.find(x=>x.id===id)||{company:'',name:'',dueDay:15,note:'',billNext:false};
+  const w=c.billNext?'익월':'매월';
+  let o='';for(let i=1;i<=31;i++)o+=`<option value="${i}" ${+c.dueDay===i?'selected':''}>${w} ${i}일</option>`;
   openSheet(`<h2>${id?'카드 정보':'카드 등록'}${X}</h2>
     <div class="two">${fld('카드사',`<input id="f_co" value="${esc(c.company)}" placeholder="예: 신한카드">`)}${fld('내가 부를 이름',`<input id="f_cn" value="${esc(c.name)}" placeholder="예: 교육비 카드">`)}</div>
+    ${fld('이번 달에 쓴 돈이 나가는 때',seg('bill',[['0','이번 달 (매월)'],['1','다음 달 (익월)']],c.billNext?'1':'0'))}
+    <p style="font-size:13.5px;color:var(--muted);margin:-6px 0 14px">매월은 오늘 이후 가장 가까운 결제일, 익월은 이번 달 사용분의 다음 달 예상 결제일이에요. 다음 달에 출금되는 카드는 <b>다음 달 (익월)</b>을 고르세요.</p>
     ${fld('카드 대금 결제일',`<select id="f_due">${o}</select>`)}
     ${fld('메모',`<input id="f_note" value="${esc(c.note)}" placeholder="이용기간, 실적 조건 등">`)}
     <div class="btns">${id?`<button class="danger" data-act="delCard" data-confirm="한 번 더 누르면 삭제">삭제</button>`:''}<button class="primary" data-act="saveCard">저장</button></div>`);
 }
 function sheetGuide(){
   openSheet(`<h2>사용법${X}</h2><div class="guide"><ol>
-    <li><b>카드 등록</b>아래 <b style="display:inline">카드</b> 탭에서 쓰는 카드와 카드 대금 결제일을 넣어요. 현금만 쓰면 건너뛰어도 돼요.</li>
+    <li><b>카드 등록</b>아래 <b style="display:inline">카드</b> 탭에서 쓰는 카드와 카드 대금 결제일을 넣어요. 이번 달에 쓴 돈이 다음 달에 나가는 카드는 <b style="display:inline">다음 달 (익월)</b>을 골라요. 현금만 쓰면 건너뛰어도 돼요.</li>
     <li><b>수업 등록</b>오른쪽 위 <b style="display:inline">+ 추가</b>에서 수업을 골라요. 요일을 누르고, 시간은 시와 분을 골라 넣어요. 수업 시작일과 종료일을 넣으면 상태가 자동으로 바뀌어요.</li>
     <li><b>결제 등록</b>낼 돈은 <b style="display:inline">낼 예정</b>, 이미 낸 돈은 <b style="display:inline">결제 완료</b>로 저장해요. 예정 결제는 목록에서 <b style="display:inline">결제했어요</b>만 누르면 완료로 바뀌어요. 취소했으면 <b style="display:inline">취소</b>를 고르고 환불 받은 돈을 넣어요.</li>
     <li><b>확인</b><b style="display:inline">홈</b>에서 신청한 수업 전체와 낼 돈을, <b style="display:inline">시간표</b>에서 요일별 일정을, <b style="display:inline">결제</b>에서 달마다 쓴 돈을 봐요. 무엇이든 누르면 고칠 수 있어요.</li>
@@ -637,7 +659,7 @@ const A={
   newCard:()=>sheetCard(''), editCard:d=>sheetCard(d.id),
   toggleDay:(d,el)=>el.classList.toggle('on'),
   pickColor:(d,el)=>{curColor=d.c;el.parentNode.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b===el))},
-  seg:(d,el)=>{el.parentNode.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b===el));payVis()},
+  seg:(d,el)=>{el.parentNode.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b===el));payVis();if(d.g==='bill')dueLabels()},
   markPaid:d=>{const p=db.payments.find(x=>x.id===d.id);p.status='확정';if(p.date>today())p.date=today();save();toast('결제 완료로 바꿨어요')},
   payForAc:d=>{const a=db.academies.find(x=>x.id===d.id);sheetPay('',{academyId:a.id,academy:a.name,amount:a.fee,category:'수강료',status:'예정',note:(new Date().getMonth()+1)+'월 수강료'})},
   endToday:()=>{$('f_ed').value=today();A.saveAc()},
@@ -674,7 +696,7 @@ const A={
   saveCard:()=>{
     const company=$('f_co').value.trim(),name=$('f_cn').value.trim()||'카드';
     if(!company){toast('카드사를 넣어 주세요');return}
-    const data={company,name,dueDay:+$('f_due').value,note:$('f_note').value.trim()};
+    const data={company,name,dueDay:+$('f_due').value,billNext:segVal('bill')==='1',dueTiming:segVal('bill')==='1'?'next':'monthly',note:$('f_note').value.trim()};
     if(editId){const i=db.cards.findIndex(x=>x.id===editId);db.cards[i]={...db.cards[i],...data}}
     else db.cards.push({id:uid(),...data});
     commit('저장했어요');

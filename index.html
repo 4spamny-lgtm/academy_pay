@@ -77,7 +77,7 @@ main{padding:0 14px}
 .pd small{font-size:12px;color:var(--faint)}
 .pm{flex:1;min-width:0}
 .pm .t{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.pm .s{font-size:13.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pm .s{font-size:13.5px;color:var(--muted);white-space:normal;overflow-wrap:anywhere}
 .pa{text-align:right;flex:none}
 .pa b{display:block;font-weight:800;font-variant-numeric:tabular-nums}
 .pa .badge{margin-top:3px}
@@ -160,7 +160,8 @@ main{padding:0 14px}
 .lbl{display:block;font-size:14px;font-weight:700;color:var(--muted);margin-bottom:6px}
 .f input,.f select,.f textarea{width:100%;padding:12px 13px;border-radius:12px;border:1px solid var(--line);background:var(--surface2);font-size:16px}
 .f textarea{min-height:68px;resize:vertical}
-.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.f input:disabled,.f select:disabled{opacity:.5}
 .days{display:grid;grid-template-columns:repeat(7,1fr);gap:5px}
 .palette{display:grid;grid-template-columns:repeat(10,1fr);gap:6px;max-width:340px}
 .palette button{aspect-ratio:1;border-radius:50%;background:var(--c);border:2px solid var(--surface);box-shadow:0 0 0 1px var(--line);position:relative;max-width:28px}
@@ -341,9 +342,18 @@ function acItem(a){
       ${(()=>{const cs=catSums(paysOfAc(a,month()));return cs.length?`<dt>이번 달</dt><dd>${cs.map(([k,v])=>esc(k)+' '+won(v)).join('<br>')}</dd>`:''})()}
     </dl></button>`;
 }
+function cardParts(p){
+  if(p.method!=='카드')return [];
+  return [{cardId:p.cardId,amount:p.card2Id?Number(p.amount)-Number(p.card2Amount):Number(p.amount),installments:p.installments},...(p.card2Id?[{cardId:p.card2Id,amount:Number(p.card2Amount),installments:p.card2Installments}]:[])];
+}
+function paymentParts(p){
+  if(p.method!=='카드')return [p];
+  const parts=cardParts(p);let remaining=Number(p.refund)||0;
+  return parts.map((part,i)=>{const refund=p.card2Id&&p.card2Refund!=null?(i===1?Number(p.card2Refund):remaining-Number(p.card2Refund)):Math.min(remaining,part.amount);if(p.card2Refund==null)remaining-=refund;return {...p,...part,refund};});
+}
 function payItem(p){
   const cls=p.status==='취소'?'cancel':p.status==='예정'?'wait':'ok';
-  const how=p.method==='현금'?'현금':cardLabel(p.cardId)+(+p.installments>1?' / '+p.installments+'개월 할부':'');
+  const how=p.method==='현금'?'현금':cardParts(p).map(x=>cardLabel(x.cardId)+(p.card2Id?' '+won(x.amount):'')+(+x.installments>1?' / '+x.installments+'개월 할부':'')).join(' · ');
   let label=p.status;
   if(p.status==='예정'){const d=dday(p.date);label=d<0?'지남':d===0?'오늘':'D-'+d}
   const d=parse(p.date);
@@ -479,7 +489,7 @@ function billRows(c,p){
   }
   return rows.filter(r=>r.amount!==0);
 }
-function cardBills(c){return db.payments.flatMap(p=>billRows(c,p)).sort((a,b)=>a.date.localeCompare(b.date))}
+function cardBills(c){return db.payments.flatMap(p=>paymentParts(p).flatMap(x=>billRows(c,x))).sort((a,b)=>a.date.localeCompare(b.date))}
 function billTotal(rows,ym,planned){return rows.filter(r=>r.date.startsWith(ym)&&r.planned===planned).reduce((s,r)=>s+r.amount,0)}
 function vCards(){
   const m=month(),next=shiftYm(m,1),selected=ui.billYm||m;
@@ -488,7 +498,7 @@ function vCards(){
   const all=db.cards.flatMap(cardBills);
   if(db.cards.length)h+=`<div class="box">${[m,next].map(y=>`<div class="total"><span>${ymLabel(y)} 예상<br><small>예정 거래 포함 ${won(billTotal(all,y,false)+billTotal(all,y,true))}</small></span><b>${won(billTotal(all,y,false))}</b></div>`).join('')}</div>`;
   db.cards.forEach((c,i)=>{
-    const P=db.payments.filter(p=>p.method==='카드'&&p.cardId===c.id&&p.date?.startsWith(m)&&p.status==='확정');
+    const P=db.payments.flatMap(paymentParts).filter(p=>p.method==='카드'&&p.cardId===c.id&&p.date?.startsWith(m)&&p.status==='확정');
     const rows=cardBills(c),nb=nextBill(c),dd=dday(nb);
     h+=`<button class="cardv" style="--c:${c.color||CARD_COLORS[i%CARD_COLORS.length]}" data-act="editCard" data-id="${c.id}">
       <div class="co">${esc(c.company)}</div><div class="n">${esc(c.name)}</div>
@@ -519,7 +529,7 @@ function vMore(){
   h+=`<div class="box"><div class="total"><span>합계</span><b>${won(sumAmt(P))}</b></div></div>`;
   h+=`<div class="sec" style="margin-top:14px">학원별</div><div class="box">${bars(g(p=>p.academy))}</div>`;
   h+=`<div class="sec">비용 종류별</div><div class="box">${bars(g(p=>p.category))}</div>`;
-  h+=`<div class="sec">결제 수단별</div><div class="box">${bars(g(p=>p.method==='현금'?'현금':cardLabel(p.cardId)))}</div>`;
+  h+=`<div class="sec">결제 수단별</div><div class="box">${bars(P.flatMap(paymentParts).reduce((m,p)=>{const k=p.method==='현금'?'현금':cardLabel(p.cardId);m[k]=(m[k]||0)+Number(p.amount);return m},{}))}</div>`;
   const hasSample=['cards','academies','payments'].some(k=>db[k].some(x=>String(x.id).startsWith('sample-')));
   h+=`<div class="sec">데이터</div><div class="box menu">
     <button data-act="backup">백업 파일 저장<small>데이터는 이 기기 브라우저에만 저장돼요. 가끔 저장해 두세요.</small></button>
@@ -598,6 +608,9 @@ function sheetAc(id){
     ${!a.endDate||a.endDate>today()?`<button class="ghost" style="color:var(--danger)" data-act="endToday">오늘로 수강 종료</button>`:''}`:''}`);
   updateTimePreview();
 }
+function cardSelect(id,val,optional=false){return `<select id="${id}">${optional?'<option value="">사용 안 함</option>':''}${db.cards.map(c=>`<option value="${esc(c.id)}" ${c.id===val?'selected':''}>${esc(c.company)} ${esc(c.name)}</option>`).join('')}${!db.cards.length&&!optional?'<option value="">카드를 먼저 등록하세요</option>':''}</select>`}
+function instSelect(id,val){return `<select id="${id}">${Array.from({length:12},(_,i)=>`<option value="${i+1}" ${Number(val)===i+1?'selected':''}>${i===0?'일시불':(i+1)+'개월 할부'}</option>`).join('')}</select>`}
+function splitUpdate(){if(!$('f_card2'))return;const active=!!$('f_card2').value,total=Number($('f_amt').value)||0,second=active?Number($('f_amt2').value)||0:0; $('f_amt2').disabled=!active;$('f_inst2').disabled=!active;$('f_amt1').value=total-second;$('splitRefund').style.display=active&&segVal('status')==='취소'?'':'none';$('splitHint').textContent=active?'카드 1 금액은 총액에서 카드 2 금액을 빼서 자동 계산돼요.':'카드 1만 사용하면 카드 2는 선택하지 않아도 돼요.';}
 function sheetPay(id,preset){
   editId=id;
   const p=db.payments.find(x=>x.id===id)||Object.assign({date:today(),academyId:'',academy:'',category:'수강료',amount:'',method:db.cards.length?'카드':'현금',cardId:db.cards[0]?.id||'',installments:1,status:'확정',cancelDate:'',refund:'',note:''},preset||{});
@@ -610,14 +623,22 @@ function sheetPay(id,preset){
     ${fld('상태',seg('status',[['예정','낼 예정'],['확정','결제 완료'],['취소','취소']],p.status))}
     <div id="cancelBox" class="two">${fld('취소일',`<input id="f_cd" type="date" value="${esc(p.cancelDate)}">`)}${fld('환불 받은 돈',`<input id="f_ref" type="number" inputmode="numeric" value="${esc(p.refund)}">`)}</div>
     ${fld('결제 수단',seg('method',[['카드','카드'],['현금','현금·이체']],p.method))}
-    <div id="cardBox" class="two">${fld('카드',`<select id="f_card">${db.cards.length?db.cards.map(c=>`<option value="${c.id}" ${c.id===p.cardId?'selected':''}>${esc(c.company)} ${esc(c.name)}</option>`).join(''):'<option value="">카드를 먼저 등록하세요</option>'}</select>`)}${fld('할부',`<select id="f_inst">${inst}</select>`)}</div>
+    <div id="cardBox">
+      <div class="two">${fld('카드 1',cardSelect('f_card',p.cardId))}${fld('할부',instSelect('f_inst',p.installments))}</div>
+      ${fld('카드 1 결제금액',`<input id="f_amt1" type="number" readonly value="${esc(p.card2Id?Number(p.amount)-Number(p.card2Amount):p.amount)}">`)}
+      <div style="border-top:1px solid var(--line);padding-top:12px">
+      <div class="two">${fld('카드 2 (선택)',cardSelect('f_card2',p.card2Id||'',true))}${fld('할부',instSelect('f_inst2',p.card2Installments||1))}</div>
+      ${fld('카드 2 결제금액',`<input id="f_amt2" type="number" min="0" inputmode="numeric" value="${esc(p.card2Amount||'')}" placeholder="분할결제 금액">`)}
+      <div id="splitRefund">${fld('카드 2 환불액',`<input id="f_ref2" type="number" min="0" inputmode="numeric" value="${esc(p.card2Refund??Math.max(0,Number(p.refund||0)-(Number(p.amount)-Number(p.card2Amount||0))))}">`)}</div>
+      <p id="splitHint" style="font-size:13px;color:var(--muted);margin-bottom:14px"></p></div>
+    </div>
     ${fld('메모',`<input id="f_note" value="${esc(p.note)}" placeholder="예: 12월 수강료">`)}
     <div class="btns">${id?`<button class="danger" data-act="delPay" data-confirm="한 번 더 누르면 삭제">삭제</button>`:''}<button class="primary" data-act="savePay">저장</button></div>`);
   payVis();
 }
 function payVis(){
   if($('cardBox')) $('cardBox').style.display=segVal('method')==='카드'?'':'none';
-  if($('cancelBox')) $('cancelBox').style.display=segVal('status')==='취소'?'':'none';
+  if($('cancelBox')) $('cancelBox').style.display=segVal('status')==='취소'?'':'none';splitUpdate();
 }
 function sheetCard(id){
   editId=id;
@@ -706,7 +727,11 @@ const A={
     if(method==='카드'&&!$('f_card').value){toast('카드 탭에서 카드를 먼저 등록해 주세요');return}
     if(status==='취소'&&!$('f_cd').value){toast('취소일을 넣어 주세요');return}
     if(status==='취소'&&($('f_cd').value<($('f_date').value||today())||Number($('f_ref').value)<0||Number($('f_ref').value)>amount)){toast('취소일과 환불액을 확인해 주세요');return}
-    const data={date:$('f_date').value||today(),academyId:ac?.id||'',academy,subject:ac?.subject||'',teacher:ac?.teacher||'',
+    const card2Id=method==='카드'?$('f_card2').value:'',card2Amount=card2Id?Number($('f_amt2').value):0;
+    if(card2Id&&(!Number.isSafeInteger(card2Amount)||card2Amount<=0||card2Amount>=amount)){toast('카드 2 금액은 0원보다 크고 총액보다 작아야 해요');return}
+    const card2Refund=card2Id&&status==='취소'?Number($('f_ref2').value)||0:0;
+    if(card2Id&&status==='취소'&&(!Number.isSafeInteger(card2Refund)||card2Refund<0||card2Refund>card2Amount||Number($('f_ref').value)-card2Refund<0||Number($('f_ref').value)-card2Refund>amount-card2Amount)){toast('카드별 환불액을 확인해 주세요');return}
+    const data={card2Id,card2Amount,card2Installments:card2Id?Number($('f_inst2').value):1,card2Refund,date:$('f_date').value||today(),academyId:ac?.id||'',academy,subject:ac?.subject||'',teacher:ac?.teacher||'',
       category:segVal('cat')||'기타',amount,method,cardId:method==='카드'?$('f_card').value:'',installments:method==='카드'?+$('f_inst').value:1,
       status,unpaid,cancelDate:status==='취소'?$('f_cd').value:'',refund:status==='취소'?Number($('f_ref').value)||0:0,note:$('f_note').value.trim()};
     if(editId){const i=db.payments.findIndex(x=>x.id===editId);db.payments[i]={...db.payments[i],...data}}
@@ -722,11 +747,11 @@ const A={
     else db.cards.push({id:uid(),...data});
     commit('저장했어요');
   },
-  delCard:()=>{if(db.payments.some(p=>p.cardId===editId)){toast('결제 기록이 있는 카드는 삭제할 수 없어요');return}db.cards=db.cards.filter(x=>x.id!==editId);commit('삭제했어요')},
+  delCard:()=>{if(db.payments.some(p=>p.cardId===editId||p.card2Id===editId)){toast('결제 기록이 있는 카드는 삭제할 수 없어요');return}db.cards=db.cards.filter(x=>x.id!==editId);commit('삭제했어요')},
   backup:()=>download('학원매니저_백업_'+today()+'.json',JSON.stringify(db,null,2),'application/json'),
   csv:()=>{
     const head=['결제일','학원','과목','선생님','비용구분','금액','결제수단','카드사','카드명','할부개월','상태','취소일','환불액','메모'];
-    const rows=db.payments.map(p=>{const c=cardOf(p.cardId);return [p.date,p.academy,p.subject,p.teacher,p.category,p.amount,p.method,c?.company||'',c?.name||'',p.installments,p.status,p.cancelDate,p.refund,p.note]});
+    const rows=db.payments.flatMap(paymentParts).map(p=>{const c=cardOf(p.cardId);return [p.date,p.academy,p.subject,p.teacher,p.category,p.amount,p.method,c?.company||'',c?.name||'',p.installments,p.status,p.cancelDate,p.refund,p.note]});
     download('학원결제내역_'+today()+'.csv','\ufeff'+[head,...rows].map(r=>r.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(',')).join('\r\n'),'text/csv;charset=utf-8');
   },
   restoreClick:()=>$('restore').click(),
@@ -742,10 +767,12 @@ document.addEventListener('click',ev=>{
   }
   const f=A[el.dataset.act];if(f)f(el.dataset,el);
 });
+document.addEventListener('input',ev=>{if(['f_amt','f_amt2'].includes(ev.target.id))splitUpdate()});
 document.addEventListener('change',ev=>{
   const id=ev.target.id;
   if(id.startsWith('t_start')||id.startsWith('t_end')) updateTimePreview();
   if(id==='f_ac'){const a=db.academies.find(x=>x.id===ev.target.value);if(a){$('f_aname').value=a.name;if(!$('f_amt').value&&segVal('cat')==='수강료')$('f_amt').value=a.fee||''}}
+  if(['f_ac','f_card2','f_amt','f_amt2'].includes(id))splitUpdate();
 });
 $('restore').addEventListener('change',async e=>{
   const f=e.target.files[0];if(!f)return;

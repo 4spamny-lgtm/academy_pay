@@ -610,11 +610,49 @@ function sheetAc(id){
 }
 function cardSelect(id,val,optional=false){return `<select id="${id}">${optional?'<option value="">사용 안 함</option>':''}${db.cards.map(c=>`<option value="${esc(c.id)}" ${c.id===val?'selected':''}>${esc(c.company)} ${esc(c.name)}</option>`).join('')}${!db.cards.length&&!optional?'<option value="">카드를 먼저 등록하세요</option>':''}</select>`}
 function instSelect(id,val){return `<select id="${id}">${Array.from({length:12},(_,i)=>`<option value="${i+1}" ${Number(val)===i+1?'selected':''}>${i===0?'일시불':(i+1)+'개월 할부'}</option>`).join('')}</select>`}
-function splitUpdate(){if(!$('f_card2'))return;const active=!!$('f_card2').value,total=Number($('f_amt').value)||0,second=active?Number($('f_amt2').value)||0:0; $('f_amt2').disabled=!active;$('f_inst2').disabled=!active;$('f_amt1').value=total-second;$('splitRefund').style.display=active&&segVal('status')==='취소'?'':'none';$('splitHint').textContent=active?'카드 1 금액은 총액에서 카드 2 금액을 빼서 자동 계산돼요.':'카드 1만 사용하면 카드 2는 선택하지 않아도 돼요.';}
+
+/* ===== 카드 분할결제 =====
+   총액(①) = 카드 1 금액(②) + 카드 2 금액(③)
+   ②를 고치면 ③이, ③을 고치면 ②가 자동으로 바뀌어요. */
+function pickCard2(){
+  const c2=$('f_card2');if(c2.value||!db.cards.length)return;
+  const other=db.cards.find(c=>c.id!==$('f_card').value);
+  c2.value=(other||db.cards[0]).id;
+}
+function splitUpdate(src){
+  if(!$('f_card2'))return;
+  const total=Number($('f_amt').value)||0,a1=$('f_amt1'),a2=$('f_amt2'),c2=$('f_card2');
+  if(src==='f_amt1'){
+    if(a1.value!==''){
+      const rest=total-Number(a1.value);
+      if(rest>0){a2.value=rest;pickCard2()}
+      else{a2.value='';if(rest===0)c2.value=''}
+    }
+  }else if(src==='f_amt2'){
+    const v2=Number(a2.value)||0;
+    if(v2>0)pickCard2();
+    a1.value=total-v2;
+  }else if(src==='f_card2'){
+    if(!c2.value)a2.value='';
+    a1.value=total-(c2.value?Number(a2.value)||0:0);
+  }else if(src==='f_amt'){
+    a1.value=total-(c2.value?Number(a2.value)||0:0);
+  }
+  const active=!!c2.value,v1=Number(a1.value)||0,v2=active?Number(a2.value)||0:0;
+  $('f_inst2').disabled=!active;
+  $('splitRefund').style.display=active&&segVal('status')==='취소'?'':'none';
+  const hint=$('splitHint');
+  if(v1<0||v1+v2!==total){
+    hint.style.color='var(--danger)';
+    hint.textContent=v1>total?`카드 1 금액이 총액(${won(total)})보다 커요.`:`카드 1과 카드 2 금액의 합이 총액(${won(total)})과 달라요.`;
+  }else{
+    hint.style.color='';
+    hint.textContent=active?`카드 1 ${won(v1)} + 카드 2 ${won(v2)} = ${won(total)}`:'카드 1 금액을 줄이면 나머지가 카드 2로 자동으로 넘어가요.';
+  }
+}
 function sheetPay(id,preset){
   editId=id;
   const p=db.payments.find(x=>x.id===id)||Object.assign({date:today(),academyId:'',academy:'',category:'수강료',amount:'',method:db.cards.length?'카드':'현금',cardId:db.cards[0]?.id||'',installments:1,status:'확정',cancelDate:'',refund:'',note:''},preset||{});
-  let inst='';for(let i=1;i<=12;i++)inst+=`<option value="${i}" ${+p.installments===i?'selected':''}>${i===1?'일시불':i+'개월 할부'}</option>`;
   openSheet(`<h2>${id?'결제 정보':'결제 등록'}${X}</h2>
     ${fld('어떤 수업인가요?',`<select id="f_ac"><option value="">수업 선택 안 함</option>${db.academies.map(a=>`<option value="${a.id}" ${a.id===p.academyId?'selected':''}>${esc(a.name)} ${esc(a.subject)}</option>`).join('')}</select>`)}
     ${fld('학원 이름',`<input id="f_aname" value="${esc(p.academy)}" placeholder="수업을 고르면 자동으로 채워져요">`)}
@@ -625,10 +663,10 @@ function sheetPay(id,preset){
     ${fld('결제 수단',seg('method',[['카드','카드'],['현금','현금·이체']],p.method))}
     <div id="cardBox">
       <div class="two">${fld('카드 1',cardSelect('f_card',p.cardId))}${fld('할부',instSelect('f_inst',p.installments))}</div>
-      ${fld('카드 1 결제금액',`<input id="f_amt1" type="number" readonly value="${esc(p.card2Id?Number(p.amount)-Number(p.card2Amount):p.amount)}">`)}
+      ${fld('카드 1 결제금액',`<input id="f_amt1" type="number" min="0" inputmode="numeric" value="${esc(p.card2Id?Number(p.amount)-Number(p.card2Amount):p.amount)}" placeholder="카드 1로 낼 금액">`)}
       <div style="border-top:1px solid var(--line);padding-top:12px">
       <div class="two">${fld('카드 2 (선택)',cardSelect('f_card2',p.card2Id||'',true))}${fld('할부',instSelect('f_inst2',p.card2Installments||1))}</div>
-      ${fld('카드 2 결제금액',`<input id="f_amt2" type="number" min="0" inputmode="numeric" value="${esc(p.card2Amount||'')}" placeholder="분할결제 금액">`)}
+      ${fld('카드 2 결제금액',`<input id="f_amt2" type="number" min="0" inputmode="numeric" value="${esc(p.card2Id?p.card2Amount:'')}" placeholder="분할결제 금액">`)}
       <div id="splitRefund">${fld('카드 2 환불액',`<input id="f_ref2" type="number" min="0" inputmode="numeric" value="${esc(p.card2Refund??Math.max(0,Number(p.refund||0)-(Number(p.amount)-Number(p.card2Amount||0))))}">`)}</div>
       <p id="splitHint" style="font-size:13px;color:var(--muted);margin-bottom:14px"></p></div>
     </div>
@@ -657,7 +695,7 @@ function sheetGuide(){
   openSheet(`<h2>사용법${X}</h2><div class="guide"><ol>
     <li><b>카드 등록</b>아래 <b style="display:inline">카드</b> 탭에서 쓰는 카드와 카드 대금 결제일을 넣어요. 이번 달에 쓴 돈이 다음 달에 나가는 카드는 <b style="display:inline">익월 청구</b>를 골라요. 현금만 쓰면 건너뛰어도 돼요.</li>
     <li><b>수업 등록</b>오른쪽 위 <b style="display:inline">+ 추가</b>에서 수업을 골라요. 요일을 누르고, 시간은 시와 분을 골라 넣어요. 수업 시작일과 종료일을 넣으면 상태가 자동으로 바뀌어요.</li>
-    <li><b>결제 등록</b>낼 돈은 <b style="display:inline">낼 예정</b>, 이미 낸 돈은 <b style="display:inline">결제 완료</b>로 저장해요. 예정 결제는 목록에서 <b style="display:inline">결제했어요</b>만 누르면 완료로 바뀌어요. 취소했으면 <b style="display:inline">취소</b>를 고르고 환불 받은 돈을 넣어요.</li>
+    <li><b>결제 등록</b>낼 돈은 <b style="display:inline">낼 예정</b>, 이미 낸 돈은 <b style="display:inline">결제 완료</b>로 저장해요. 예정 결제는 목록에서 <b style="display:inline">결제했어요</b>만 누르면 완료로 바뀌어요. 취소했으면 <b style="display:inline">취소</b>를 고르고 환불 받은 돈을 넣어요. 카드 두 장으로 나눠 냈으면 <b style="display:inline">카드 1 결제금액</b>을 줄이면 나머지가 카드 2로 넘어가요.</li>
     <li><b>확인</b><b style="display:inline">홈</b>에서 신청한 수업 전체와 낼 돈을, <b style="display:inline">시간표</b>에서 요일별 일정을, <b style="display:inline">결제</b>에서 달마다 쓴 돈을 봐요. 무엇이든 누르면 고칠 수 있어요.</li>
   </ol><p>데이터는 이 기기의 브라우저에만 저장돼요. 다른 기기에서는 보이지 않으니 <b>더보기</b>에서 가끔 백업 파일을 저장해 두세요.</p></div>
   <div class="btns"><button class="primary" data-act="closeGuide">알겠어요</button></div>`);
@@ -729,6 +767,10 @@ const A={
     if(status==='취소'&&($('f_cd').value<($('f_date').value||today())||Number($('f_ref').value)<0||Number($('f_ref').value)>amount)){toast('취소일과 환불액을 확인해 주세요');return}
     const card2Id=method==='카드'?$('f_card2').value:'',card2Amount=card2Id?Number($('f_amt2').value):0;
     if(card2Id&&(!Number.isSafeInteger(card2Amount)||card2Amount<=0||card2Amount>=amount)){toast('카드 2 금액은 0원보다 크고 총액보다 작아야 해요');return}
+    if(method==='카드'){
+      const amt1=Number($('f_amt1').value);
+      if(amt1!==amount-card2Amount){toast(card2Id?'카드 1과 카드 2 금액의 합이 총액과 달라요':'나머지 금액을 낼 카드 2를 골라 주세요');return}
+    }
     const card2Refund=card2Id&&status==='취소'?Number($('f_ref2').value)||0:0;
     if(card2Id&&status==='취소'&&(!Number.isSafeInteger(card2Refund)||card2Refund<0||card2Refund>card2Amount||Number($('f_ref').value)-card2Refund<0||Number($('f_ref').value)-card2Refund>amount-card2Amount)){toast('카드별 환불액을 확인해 주세요');return}
     const data={card2Id,card2Amount,card2Installments:card2Id?Number($('f_inst2').value):1,card2Refund,date:$('f_date').value||today(),academyId:ac?.id||'',academy,subject:ac?.subject||'',teacher:ac?.teacher||'',
@@ -767,12 +809,13 @@ document.addEventListener('click',ev=>{
   }
   const f=A[el.dataset.act];if(f)f(el.dataset,el);
 });
-document.addEventListener('input',ev=>{if(['f_amt','f_amt2'].includes(ev.target.id))splitUpdate()});
+/* 금액 칸을 입력할 때마다 카드 1·2 금액을 서로 맞춰 줌 */
+document.addEventListener('input',ev=>{if(['f_amt','f_amt1','f_amt2'].includes(ev.target.id))splitUpdate(ev.target.id)});
 document.addEventListener('change',ev=>{
   const id=ev.target.id;
   if(id.startsWith('t_start')||id.startsWith('t_end')) updateTimePreview();
-  if(id==='f_ac'){const a=db.academies.find(x=>x.id===ev.target.value);if(a){$('f_aname').value=a.name;if(!$('f_amt').value&&segVal('cat')==='수강료')$('f_amt').value=a.fee||''}}
-  if(['f_ac','f_card2','f_amt','f_amt2'].includes(id))splitUpdate();
+  if(id==='f_ac'){const a=db.academies.find(x=>x.id===ev.target.value);if(a){$('f_aname').value=a.name;if(!$('f_amt').value&&segVal('cat')==='수강료')$('f_amt').value=a.fee||''}splitUpdate('f_amt')}
+  if(id==='f_card2')splitUpdate('f_card2');
 });
 $('restore').addEventListener('change',async e=>{
   const f=e.target.files[0];if(!f)return;

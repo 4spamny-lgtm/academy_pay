@@ -586,14 +586,14 @@ function sheetAdd(){
 
 let editId='';
 let curColor='';
-function sheetAc(id){
+function sheetAc(id,editing=false){
   editId=id;
   const a=db.academies.find(x=>x.id===id)||{name:'',subject:'',teacher:'',days:'',start:'16:00',end:'17:00',fee:'',note:'',startDate:today(),endDate:''};
   const ds=dayList(a);
   if(id) curColor=acColor(a);
   else{const used=db.academies.map(acColor);curColor=PALETTE.find(c=>!used.includes(c))||PALETTE[db.academies.length%PALETTE.length]}
-  openSheet(`<h2>${id?'수업 정보':'수업 등록'}${X}</h2>
-    ${fld('학원 이름',`<input id="f_name" value="${esc(a.name)}">`)}
+  openSheet(`<h2>${id?(editing?'수업 수정':'수업 정보'):'수업 등록'}${X}</h2>
+    <div id="acFields">${fld('학원 이름',`<input id="f_name" value="${esc(a.name)}">`)}
     ${fld('색상',`<div class="palette">${PALETTE.map(c=>`<button type="button" data-act="pickColor" data-c="${c}" class="${c===curColor?'on':''}" style="--c:${c}" aria-label="색상 선택"></button>`).join('')}</div>`)}
     <div class="two">${fld('과목',`<input id="f_subject" value="${esc(a.subject)}" placeholder="예: 수학">`)}${fld('선생님',`<input id="f_teacher" value="${esc(a.teacher)}" placeholder="선택">`)}</div>
     ${fld('수업 요일',`<div class="days">${DAYS.map(d=>`<button type="button" data-act="toggleDay" class="${ds.includes(d)?'on':''}" data-d="${d}">${d}</button>`).join('')}</div>`)}
@@ -603,10 +603,11 @@ function sheetAc(id){
     <p style="font-size:13.5px;color:var(--muted);margin:-6px 0 14px">종료일을 모르면 비워 두세요. 날짜에 맞춰 수강 예정, 수강 중, 수강 종료가 자동으로 바뀌어요.</p>
     ${fld('월 수강료',`<input id="f_fee" type="number" inputmode="numeric" value="${esc(a.fee)}" placeholder="0">`)}
     ${fld('메모',`<textarea id="f_note" placeholder="반 이름, 환불 규정, 상담 일정 등">${esc(a.note)}</textarea>`)}
-    <div class="btns">${id?`<button class="danger" data-act="delAc" data-confirm="한 번 더 누르면 삭제">삭제</button>`:''}<button class="primary" data-act="saveAc">저장</button></div>
-    ${id?`<button class="ghost" data-act="payForAc" data-id="${id}">이 수업 수강료 결제 등록</button>
+    </div><div class="btns">${id?`<button class="danger" data-act="delAc" data-confirm="한 번 더 누르면 삭제">삭제</button>`:''}${id&&!editing?`<button class="primary" data-act="modifyAc" data-id="${esc(id)}">수정</button>`:`<button class="primary" data-act="saveAc">${id?'수정 저장':'저장'}</button>`}</div>
+    ${id?`<button class="ghost" data-act="payForAc" data-id="${id}">이 수업 수강료 결제 내역 / 등록</button>
     ${!a.endDate||a.endDate>today()?`<button class="ghost" style="color:var(--danger)" data-act="endToday">오늘로 수강 종료</button>`:''}`:''}`);
   updateTimePreview();
+  if(id&&!editing){$('acFields').querySelectorAll('input,select,textarea,button').forEach(el=>el.disabled=true)}
 }
 function cardSelect(id,val,optional=false){return `<select id="${id}">${optional?'<option value="">사용 안 함</option>':''}${db.cards.map(c=>`<option value="${esc(c.id)}" ${c.id===val?'selected':''}>${esc(c.company)} ${esc(c.name)}</option>`).join('')}${!db.cards.length&&!optional?'<option value="">카드를 먼저 등록하세요</option>':''}</select>`}
 function instSelect(id,val){return `<select id="${id}">${Array.from({length:12},(_,i)=>`<option value="${i+1}" ${Number(val)===i+1?'selected':''}>${i===0?'일시불':(i+1)+'개월 할부'}</option>`).join('')}</select>`}
@@ -653,7 +654,7 @@ function splitUpdate(src){
 function sheetPay(id,preset){
   editId=id;
   const p=db.payments.find(x=>x.id===id)||Object.assign({date:today(),academyId:'',academy:'',category:'수강료',amount:'',method:db.cards.length?'카드':'현금',cardId:db.cards[0]?.id||'',installments:1,status:'확정',cancelDate:'',refund:'',note:''},preset||{});
-  openSheet(`<h2>${id?'결제 정보':'결제 등록'}${X}</h2>
+  openSheet(`<h2>${id?'결제 수정':'결제 등록'}${X}</h2>
     ${fld('어떤 수업인가요?',`<select id="f_ac"><option value="">수업 선택 안 함</option>${db.academies.map(a=>`<option value="${a.id}" ${a.id===p.academyId?'selected':''}>${esc(a.name)} ${esc(a.subject)}</option>`).join('')}</select>`)}
     ${fld('학원 이름',`<input id="f_aname" value="${esc(p.academy)}" placeholder="수업을 고르면 자동으로 채워져요">`)}
     ${fld('무엇을 냈나요?',`<div class="seg" style="flex-wrap:wrap">${CATS.map(c=>`<button type="button" style="flex:1 0 30%" data-act="seg" data-g="cat" data-v="${c}" class="${c===p.category?'on':''}">${c}</button>`).join('')}</div>`)}
@@ -671,7 +672,7 @@ function sheetPay(id,preset){
       <p id="splitHint" style="font-size:13px;color:var(--muted);margin-bottom:14px"></p></div>
     </div>
     ${fld('메모',`<input id="f_note" value="${esc(p.note)}" placeholder="예: 12월 수강료">`)}
-    <div class="btns">${id?`<button class="danger" data-act="delPay" data-confirm="한 번 더 누르면 삭제">삭제</button>`:''}<button class="primary" data-act="savePay">저장</button></div>`);
+    <div class="btns">${id?`<button class="danger" data-act="delPay" data-confirm="한 번 더 누르면 삭제">삭제</button>`:''}<button class="primary" data-act="savePay">${id?'수정 저장':'저장'}</button></div>`);
   payVis();
 }
 function payVis(){
@@ -730,15 +731,20 @@ const A={
   payGroup:d=>{ui.payGroup=d.v;render()},
   goPay:d=>{ui.tab='pay';ui.ym=month();ui.payFilter='전체';ui.payGroup='cat';render();const el=document.getElementById('cat-'+d.cat);if(el)el.scrollIntoView({block:'start'});else window.scrollTo(0,0)},
   weekSoon:d=>{ui.weekSoon=d.v==='1';render()},
-  newAc:()=>sheetAc(''), editAc:d=>sheetAc(d.id),
+  newAc:()=>sheetAc(''), editAc:d=>sheetAc(d.id), modifyAc:d=>sheetAc(d.id,true),
   newPay:()=>sheetPay(''), editPay:d=>sheetPay(d.id),
   newCard:()=>sheetCard(''), editCard:d=>sheetCard(d.id),
   toggleDay:(d,el)=>el.classList.toggle('on'),
   pickColor:(d,el)=>{curColor=d.c;el.parentNode.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b===el))},
   seg:(d,el)=>{el.parentNode.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b===el));payVis()},
   markPaid:d=>{const p=db.payments.find(x=>x.id===d.id);p.status='확정';if(p.date>today())p.date=today();save();toast('결제 완료로 바꿨어요')},
-  payForAc:d=>{const a=db.academies.find(x=>x.id===d.id);sheetPay('',{academyId:a.id,academy:a.name,amount:a.fee,category:'수강료',status:'예정',note:(new Date().getMonth()+1)+'월 수강료'})},
-  endToday:()=>{$('f_ed').value=today();A.saveAc()},
+  payForAc:d=>{
+    const a=db.academies.find(x=>x.id===d.id);if(!a)return;
+    const list=db.payments.filter(p=>p.academyId===a.id&&p.category==='수강료').sort((x,y)=>y.date.localeCompare(x.date));
+    openSheet(`<h2>수강료 결제 내역${X}</h2><p style="margin-bottom:12px;color:var(--muted)">기존 결제는 아래에서 수정하거나 삭제하세요. 새 결제만 추가 등록하세요.</p><div class="box">${list.length?list.map(p=>`<button class="row" style="width:100%" data-act="editPay" data-id="${esc(p.id)}"><span class="grow">${esc(p.date)} · ${esc(p.status)}<small style="display:block;color:var(--muted)">${esc(p.note)}</small></span><span class="v">${won(p.amount)} · 수정 ›</span></button>`).join(''):'<div class="empty">등록된 수강료가 없어요.</div>'}</div><button class="primary" style="width:100%" data-act="addAcPay" data-id="${esc(a.id)}">+ 새 수강료 결제 등록</button>`);
+  },
+  addAcPay:d=>{const a=db.academies.find(x=>x.id===d.id);if(a)sheetPay('',{academyId:a.id,academy:a.name,amount:a.fee,category:'수강료',status:'예정',note:(new Date().getMonth()+1)+'월 수강료'})},
+  endToday:()=>{if(!confirm('오늘로 수강을 종료할까요?'))return;$('f_ed').value=today();A.saveAc()},
   saveAc:()=>{
     const name=$('f_name').value.trim();if(!name){toast('학원 이름을 넣어 주세요');return}
     const start=readTime('t_start'),end=readTime('t_end');
@@ -748,7 +754,11 @@ const A={
     const data={name,subject:$('f_subject').value.trim(),teacher:$('f_teacher').value.trim(),
       days:[...document.querySelectorAll('.days button.on')].map(b=>b.dataset.d).join(','),
       start,end,startDate:sd,endDate:ed,color:curColor,fee:Number($('f_fee').value)||0,note:$('f_note').value.trim()};
-    if(editId){const i=db.academies.findIndex(x=>x.id===editId);db.academies[i]={...db.academies[i],...data};db.academies[i].status=stOf(db.academies[i])}
+    if(editId){const i=db.academies.findIndex(x=>x.id===editId);if(i<0)return;const old=db.academies[i];
+      if(Number(old.fee)!==data.fee&&data.fee>0){const list=db.payments.filter(p=>p.academyId===editId&&p.category==='수강료'&&p.status==='예정'&&p.date?.startsWith(month()));
+        if(list.length===1&&Number(list[0].amount)===Number(old.fee)&&!list[0].card2Id&&confirm('이번 달 결제 예정 수강료도 '+won(data.fee)+'으로 수정할까요?'))list[0].amount=data.fee;
+      }
+      db.academies[i]={...old,...data};db.academies[i].status=stOf(db.academies[i])} 
     else{const a={id:uid(),...data};a.status=stOf(a);db.academies.push(a)}
     commit('저장했어요');
   },
@@ -777,7 +787,11 @@ const A={
       category:segVal('cat')||'기타',amount,method,cardId:method==='카드'?$('f_card').value:'',installments:method==='카드'?+$('f_inst').value:1,
       status,unpaid,cancelDate:status==='취소'?$('f_cd').value:'',refund:status==='취소'?Number($('f_ref').value)||0:0,note:$('f_note').value.trim()};
     if(editId){const i=db.payments.findIndex(x=>x.id===editId);db.payments[i]={...db.payments[i],...data}}
-    else db.payments.push({id:uid(),...data});
+    else {
+      const matches=db.payments.filter(p=>p.status!=='취소'&&data.status!=='취소'&&p.category===data.category&&(data.academyId?p.academyId===data.academyId:!p.academyId&&p.academy===data.academy)&&p.date?.slice(0,7)===data.date.slice(0,7));
+      if(data.category==='수강료'&&matches.length&&!confirm(`같은 달 수강료가 이미 ${matches.length}건 (${won(sumAmt(matches))}) 있어요. 기존 내역 수정이 아니라 별도 결제를 추가하는 것이 맞나요?`))return;
+      db.payments.push({id:uid(),...data});
+    }
     commit('저장했어요');
   },
   delPay:()=>{db.payments=db.payments.filter(x=>x.id!==editId);commit('삭제했어요')},
